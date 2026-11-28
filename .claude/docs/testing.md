@@ -463,6 +463,11 @@ times documents of 1KB or less through `Parse`, `ParseReader` and a reused `Pars
 as time and memory that grow with depth. `BenchmarkStdlibXMLDecode` tokenizes the same corpus with `encoding/xml` for
 comparison.
 
+`BenchmarkParseFeatures` (`bench/parse_features_bench_test.go`) parses generated plain, namespace-heavy, CDATA,
+and internal-entity documents through DOM, SAX, and SAX via 64-byte reader chunks. Each case checks expanded text
+before timing. Entity substitution is enabled throughout; entity cases compare the default amplification limit
+against `MaxEntityAmplification(-1)` (the 1 GiB ceiling still applies). `SetBytes` counts input bytes.
+
 `BenchmarkWrite` (`writer_test.go`) serializes the parsed `nvdcve_0.xml`, `relaxng/test/comps_0.xml`, and
 `relaxng/test/ISO19005-1-XMP_Packet.rng` (`xmprng`: every element `rng:`-prefixed, about thirty namespace
 declarations on the root) with `helium.Write` into `io.Discard`. `BenchmarkIdentityTransform` (`xslt3/identity_bench_test.go`) runs an identity
