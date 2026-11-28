@@ -85,7 +85,9 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 	}
 
 	var parsedEnt Node
+	parsedThisReference := false
 	if (wasChecked == 0 || (ent.firstChild == nil && pctx.options.IsSet(parseNoEnt))) && (ent.EntityType() != enum.ExternalGeneralParsedEntity || pctx.options.IsSet(parseNoEnt|parseDTDValid)) {
+		parsedThisReference = true
 		sizeBefore := pctx.sizeentcopy
 
 		if ent.EntityType() == enum.InternalGeneralEntity {
@@ -133,7 +135,7 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 	}
 
 	if ent.firstChild == nil {
-		if wasChecked != 0 {
+		if wasChecked != 0 && !parsedThisReference {
 			if ent.EntityType() == enum.InternalGeneralEntity {
 				parsedEnt, err = pctx.parseBalancedChunkInternal(ctx, entityReplacementContent(ent))
 				_ = parsedEnt

@@ -17,6 +17,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSAXRepeatedEntityExpansion(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{"text", "hello", "hellohello"},
+		{"markup", "<entity-child>hello</entity-child>", "<entity-child>hello</entity-child><entity-child>hello</entity-child>"},
+	} {
+		for _, reader := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reader=%t", tc.name, reader), func(t *testing.T) {
+				doc := helium.NewDefaultDocument()
+				dtd, err := doc.CreateInternalSubset("root", "", "")
+				require.NoError(t, err)
+				var output strings.Builder
+				h := sax.New()
+				h.SetOnEntityDecl(sax.EntityDeclFunc(func(_ context.Context, name string, typ enum.EntityType, publicID, systemID, content string) error {
+					_, err := dtd.AddEntity(name, typ, publicID, systemID, content)
+					return err
+				}))
+				h.SetOnGetEntity(sax.GetEntityFunc(func(_ context.Context, name string) (sax.Entity, error) {
+					ent, ok := dtd.LookupEntity(name)
+					if !ok {
+						return nil, errors.New("entity not found")
+					}
+					return ent, nil
+				}))
+				h.SetOnCharacters(sax.CharactersFunc(func(_ context.Context, data []byte) error {
+					output.Write(data)
+					return nil
+				}))
+				h.SetOnStartElementNS(sax.StartElementNSFunc(func(_ context.Context, local, _, _ string, _ []sax.Namespace, _ []sax.Attribute) error {
+					if local == "entity-child" {
+						output.WriteString("<entity-child>")
+					}
+					return nil
+				}))
+				h.SetOnEndElementNS(sax.EndElementNSFunc(func(_ context.Context, local, _, _ string) error {
+					if local == "entity-child" {
+						output.WriteString("</entity-child>")
+					}
+					return nil
+				}))
+				input := `<!DOCTYPE root [<!ENTITY e "` + tc.value + `">]><root>&e;&e;</root>`
+				p := helium.NewParser().SubstituteEntities(true).SAXHandler(h)
+				if reader {
+					_, err = p.ParseReader(t.Context(), strings.NewReader(input))
+				} else {
+					_, err = p.Parse(t.Context(), []byte(input))
+				}
+				require.NoError(t, err)
+				require.Equal(t, tc.want, output.String())
+			})
+		}
+	}
+}
+
 func newEventEmitter(out io.Writer) sax.SAX2Handler {
 	entities := map[string]*helium.Entity{}
 	s := sax.New()

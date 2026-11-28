@@ -237,6 +237,9 @@ doc comments; below is the ownership map.
 
 ## Entity Expansion
 
+`parseReference` reparses an uncached entity once per reference when a SAX handler builds no child nodes;
+the same reference must not enter the fallback reparse after that parse has already delivered callbacks.
+
 Flow: `parseReference()` → `parseEntityRef()` → `entityCheck()` → parse content (`parseBalancedChunkInternal`
 / `parseExternalEntityPrivate`) → deliver to SAX (expand + replay node children when `replaceEntities`, else
 fire `Reference`, whose tree builder records the reference's line on the EntityRef node: the line the replay
