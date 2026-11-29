@@ -1348,8 +1348,8 @@ SAX2 event-driven parsing interface definitions.
   CData, DTD events, entity/notation/element/attribute declarations
 - `WithDocumentLocator(ctx, loc)` / `GetDocumentLocator(ctx)` — attach or read the current document locator on callback
   `context.Context`
-- Files: `sax.go`
-- Imports: helium (node types)
+- Files: `sax.go`, `sax2.go`, `types.go`, `context.go`
+- Imports: enum, internal/saxctx
 
 ## push/
 
@@ -2453,6 +2453,10 @@ Generic typed sequence utilities.
 
 - Files: `sequence.go`
 - Imports: none
+
+## internal/saxctx/
+
+- Carries parser state and SAX document locator in one context value. Setters preserve the other field.
 
 ## internal/strcursor/
 

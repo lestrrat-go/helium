@@ -97,6 +97,10 @@ func (pctx *parserCtx) internNameBytes(b []byte) string {
 		return ""
 	}
 	cache := pctx.nameCacheFast
+	if cache == nil {
+		cache = make([]string, nameCacheSize(pctx.inputLen))
+		pctx.nameCacheFast = cache
+	}
 	slot := nameCacheSlot(b, len(cache))
 	if s := cache[slot]; s == string(b) {
 		return s

@@ -88,11 +88,12 @@ type Entity struct {
 // Predefined XML entity singletons (XML §4.6). Internal: callers resolve
 // these through the parser, never by name from outside the package.
 var (
-	entityLT         = newEntity("lt", enum.InternalPredefinedEntity, "", "", "<", "&lt;")
-	entityGT         = newEntity("gt", enum.InternalPredefinedEntity, "", "", ">", "&gt;")
-	entityAmpersand  = newEntity("amp", enum.InternalPredefinedEntity, "", "", "&", "&amp;")
-	entityApostrophe = newEntity("apos", enum.InternalPredefinedEntity, "", "", "'", "&apos;")
-	entityQuote      = newEntity("quot", enum.InternalPredefinedEntity, "", "", `"`, "&quot;")
+	errPredefinedEntityNotFound = errors.New("entity not found")
+	entityLT                    = newEntity("lt", enum.InternalPredefinedEntity, "", "", "<", "&lt;")
+	entityGT                    = newEntity("gt", enum.InternalPredefinedEntity, "", "", ">", "&gt;")
+	entityAmpersand             = newEntity("amp", enum.InternalPredefinedEntity, "", "", "&", "&amp;")
+	entityApostrophe            = newEntity("apos", enum.InternalPredefinedEntity, "", "", "'", "&apos;")
+	entityQuote                 = newEntity("quot", enum.InternalPredefinedEntity, "", "", `"`, "&quot;")
 )
 
 // predefinedEntityContent maps predefined entity names to their required
@@ -151,7 +152,7 @@ func resolvePredefinedEntity(name string) (*Entity, error) {
 	case "quot":
 		return entityQuote, nil
 	default:
-		return nil, errors.New("entity not found")
+		return nil, errPredefinedEntityNotFound
 	}
 }
 
@@ -211,10 +212,14 @@ func (e *Entity) Content() []byte {
 }
 
 func (e *Entity) replacementContent() []byte {
+	return []byte(e.replacementText())
+}
+
+func (e *Entity) replacementText() string {
 	if e.replacement != "" {
-		return []byte(e.replacement)
+		return e.replacement
 	}
-	return []byte(e.content)
+	return e.content
 }
 
 func (e *Entity) setReplacementContent(s string) {

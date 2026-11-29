@@ -388,9 +388,6 @@ func (pctx *parserCtx) parseStartTag(ctx context.Context, cur *strcursor.UTF8Cur
 	pctx.spaceTab = append(pctx.spaceTab, -1)
 
 	nbNs := 0
-	if pctx.attrBuf == nil {
-		pctx.attrBuf = make([]attrData, 0, 8)
-	}
 	attrs := pctx.attrBuf[:0]
 
 	// Prefixes declared by namespace attributes on THIS start tag, used to
@@ -580,6 +577,9 @@ func (pctx *parserCtx) parseStartTag(ctx context.Context, cur *strcursor.UTF8Cur
 			value:     attvalue,
 		}
 
+		if attrs == nil {
+			attrs = make([]attrData, 0, 8)
+		}
 		attrs = append(attrs, attr)
 
 		// XML §3.1 P40/P44: attributes in a start/empty-element tag must be
@@ -673,6 +673,9 @@ func (pctx *parserCtx) parseStartTag(ctx context.Context, cur *strcursor.UTF8Cur
 					if !dup {
 						if attrSet != nil {
 							attrSet[attrKey{local: attname, prefix: aprefix}] = struct{}{}
+						}
+						if attrs == nil {
+							attrs = make([]attrData, 0, 8)
 						}
 						attrs = append(attrs, attrData{
 							localname: attname,

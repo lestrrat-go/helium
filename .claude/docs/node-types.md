@@ -433,8 +433,9 @@ Skipped in `setTreeDoc()` — sentinel type rarely instantiated.
   views through `CloneEntityReferenceBinding`,
   and the external `helium_test` package through `UnsafeAppendChildForTesting` in `export_test.go`.
 - `appendFastChildElem(parent *Element, child)` (`tree_fastpath.go`) — the parser's element and text appends
-  onto an `*Element` parent. It links after `lastChild` directly when the parent has a first child and the
-  recorded tail has no `next` and names this exact element as its parent, which is the case where
+  onto an `*Element` parent. It links directly when both child endpoints are nil, or after `lastChild` when the
+  parent has a first child and the recorded tail has no `next` and names this exact element as its parent, which is
+  the case where
   `resolveOwnedTail` trusts the record (an element never holds an off-chain claim); every other shape goes
   to `appendFastChild`, so the result is the same as `appendFastChild`'s.
 - `appendCopiedChild(parent, child)` (`copy_deep.go`) — the deep-copy core's own no-preflight link, used by

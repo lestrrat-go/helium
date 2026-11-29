@@ -171,6 +171,13 @@ func (pctx *parserCtx) fastProcessingInstruction(target, data string) error {
 // child claim), and any other shape goes through the generic resolution.
 func appendFastChildElem(parent *Element, child Node) error {
 	pdn := &parent.docnode
+	if pdn.firstChild == nil && pdn.lastChild == nil {
+		cdn := child.baseDocNode()
+		pdn.firstChild = child
+		pdn.lastChild = child
+		cdn.parent = parent
+		return nil
+	}
 	if l := pdn.lastChild; l != nil && pdn.firstChild != nil {
 		ldn := l.baseDocNode()
 		if ldn.next == nil && ldn.parent == Node(parent) {
@@ -324,12 +331,38 @@ func (pctx *parserCtx) fastCharacters(data []byte) error {
 	// A plain type assertion plus a nil check answers what AsNode[*Text]
 	// answers, without its reflect-based typed-nil probe, on every text run.
 	pdn := &parent.docnode
+	if pdn.firstChild == nil && pdn.lastChild == nil {
+		text := pctx.doc.CreateText(data)
+		pdn.firstChild = text
+		pdn.lastChild = text
+		text.parent = parent
+		return nil
+	}
 	if t, ok := pdn.lastChild.(*Text); ok && t != nil {
 		return t.AppendText(data)
 	}
 
 	text := pctx.doc.CreateText(data)
 	return appendFastChildElem(parent, text)
+}
+
+// fastReplayTextElement copies a cached unqualified element with one text
+// child into the current element. Both nodes are new and owned by this document.
+func (pctx *parserCtx) fastReplayTextElement(src *Element, text *Text) error {
+	e := pctx.doc.allocElement()
+	e.name = src.LocalName()
+	e.etype = ElementNode
+	e.doc = pctx.doc
+	e.SetLine(pctx.LineNumber())
+	if pctx.currentEntityURI != "" {
+		e.entityBaseURI = pctx.currentEntityURI
+	}
+	if err := appendFastChildElem(pctx.elem, e); err != nil {
+		return err
+	}
+	child := pctx.doc.CreateText(text.rawContent())
+	child.fromCharRef = text.fromCharRef
+	return appendFastChildElem(e, child)
 }
 
 func (pctx *parserCtx) fastIgnorableWhitespace(data []byte) error {
@@ -345,7 +378,12 @@ func (pctx *parserCtx) fastCDataBlock(data []byte) error {
 		return nil
 	}
 
-	cdata := pctx.doc.CreateCDATASection(data)
+	// parseCDataContent returns a fresh slice, so this node can own it directly.
+	cdata := &CDATASection{}
+	cdata.etype = CDATASectionNode
+	cdata.content = data
+	cdata.name = "(CDATA)"
+	cdata.doc = pctx.doc
 	return appendFastChild(parent, cdata)
 }
 

@@ -24,8 +24,8 @@ xmlenc1        → helium, c14n, internal/domutil, internal/xmlbase64  (c14n con
 html           → helium, sax, push, internal/xmlchar
 catalog        → helium, internal/catalog, internal/iofs, internal/lexicon, internal/xmlchar
 stream         → internal/encoding, internal/xmlchar
-sax            → helium, enum
-helium (root)  → sax, enum, internal/encoding, internal/bitset, internal/parser, push, internal/stack, internal/uripath, internal/iofs, internal/writerctl, internal/nodelink, internal/nslookup, internal/nodecontent
+sax            → enum, internal/saxctx
+helium (root)  → sax, enum, internal/encoding, internal/bitset, internal/parser, push, internal/stack, internal/uripath, internal/iofs, internal/writerctl, internal/nodelink, internal/nslookup, internal/nodecontent, internal/saxctx
                   (helium installs hooks in internal/writerctl in init so xpath3 fn:serialize can enable declaration-only encoding and xslt3 can omit document-child terminators without public methods; the writerctl package imports nothing, so the edge is one-way)
                   (helium installs hooks in internal/nodelink in init so xslt3's strip-space copier can link a
                   freshly built child without AddChild's preflight and bind an EntityRef to its copied declaration;
@@ -41,6 +41,7 @@ enum           → (none)
 internal/lexicon → (none)
 internal/intconv → (none)
 internal/icu   → (none)
+internal/saxctx → (none)
 push → (none)
 internal/heliumtest → (none)
 internal/sequence → (none)

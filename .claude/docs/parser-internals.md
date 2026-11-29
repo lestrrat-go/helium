@@ -70,7 +70,8 @@ Central state struct (`parserctx.go`). Key fields:
   bytes back), so `Line()` returns the same text however reads split the input; a reader returning a few bytes per
   `Read` moves that text once per buffer, not once per read. `ScanCharDataSlice` refills whenever its scan reaches
   the end of the buffered bytes, including right after a CR/CRLF or a multi-byte character, so a character-data run
-  is one SAX event, classified over the whole run, wherever a `Read` or the buffer ends
+  is one SAX event, classified over the whole run, wherever a `Read` or the buffer ends. Internal entity
+  replacement text uses `InitBytes` to read its owned UTF-8 bytes without a reader or another buffer
 - Element content reads one concrete `*strcursor.UTF8Cursor`. `contentCursor` (`parser_document.go`) fetches it
   once where content starts: `parseDocument` for the root element, and `parseContentInput` for a sub-parse
   (internal and external entity content, `ParseInNodeContext`). `parseContent`, `parseElement`,
@@ -239,6 +240,16 @@ doc comments; below is the ownership map.
 
 `parseReference` reparses an uncached entity once per reference when a SAX handler builds no child nodes;
 the same reference must not enter the fallback reparse after that parse has already delivered callbacks.
+`parseEntityRef` interns a complete NCName followed by `;` through an already-present name cache, falling back
+to `parseName` for other names, over-limit names and malformed input.
+`parseBalancedChunkInternal` gives each expansion a distinct nested parser and locator, with inline initial stacks,
+cursor and synthetic root. Short replacement text uses inline source storage. Markup-bearing internal entities
+share the parent parse's name caches; plain text needs no name cache. With a custom SAX handler,
+nonblank printable ASCII text without `<`, `&` or `]` is delivered as one character event after checking the
+node-content cap, cancellation and stop state; recovery and small character-buffer settings use the normal scanner.
+The default DOM builder replays cached text directly into the destination and replays cached elements without
+attributes or namespace declarations through its start/end fast path. Both retain text character-reference origin
+and element-depth checks.
 
 Flow: `parseReference()` → `parseEntityRef()` → `entityCheck()` → parse content (`parseBalancedChunkInternal`
 / `parseExternalEntityPrivate`) → deliver to SAX (expand + replay node children when `replaceEntities`, else
@@ -325,6 +336,9 @@ gives every node of the expansion). Each invariant lives at its function:
 
 ## Tree Builder (SAX→DOM)
 
+CDATA parsing clones its pooled buffer once; the DOM fast path gives that owned slice directly to the new
+CDATA node. SAX callbacks receive the owned slice and may retain it after the callback.
+
 `TreeBuilder` (`tree_builder.go`) implements `sax.SAX2Handler`, mapping callbacks to DOM nodes:
 
 - `StartDocument` → create Document with `pooledSlabs` set, so its slab chunks come from the pools from the first
@@ -356,9 +370,9 @@ as a single Text child (`createLiteralAttribute`), the node list `CreateAttribut
 That Text's content shares the value string's bytes instead of copying them into the text slab; its capacity
 equals its length, so an `AppendText` moves it to new memory before writing, and nothing writes a Text's
 content in place.
-Elements and text runs under an element are linked by `appendFastChildElem`, which appends after the recorded
-tail under the same conditions `resolveOwnedTail` trusts it, and `fastEndElement` reads the parent pointer
-directly. Both
+Elements and text runs under an element are linked by `appendFastChildElem`, which links an empty parent directly or
+appends after the recorded tail under the same conditions `resolveOwnedTail` trusts it; `fastEndElement` reads the
+parent pointer directly. Both
 the direct path and `TreeBuilder.StartElementNS` bulk-declare namespaces through `declareNamespaces`: it uses
 the allocation-free `DeclareNamespace` scan below `attrDupSetThreshold` and a prefix-to-slot index at or above
 it. Declaration order, prefix-collapse behavior, and public DOM shape are preserved.
@@ -412,7 +426,8 @@ the negative-sentinel option disables the cap for trusted input.
   parser context has its own arena. A retained value keeps its whole chunk alive.
 - **Name interning** (`intern.go`) — `internNameBytes` first checks a per-parse direct-mapped cache
   (`parserCtx.nameCacheFast`, keyed by length and three bytes); a hit costs one string comparison. `init`
-  allocates `nameCacheSize(size)` slots: one per 16 input bytes rounded up to a power of two, between 16 and
+  allocates `nameCacheSize(size)` slots for reader input; a slice-backed entity context allocates its cache on
+  first name lookup. The cache has one slot per 16 input bytes rounded up to a power of two, between 16 and
   256, and 256 for a stream of unknown size. A miss goes to the global lexicon seed (a `(first byte, length)` cheap-check before the map probe)
   and the per-parse map, and the result replaces the slot, so every cached string is the one the map holds.
 - **Entity-amplification / external bounds** — see Entity Expansion above.

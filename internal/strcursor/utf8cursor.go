@@ -168,17 +168,40 @@ func scanASCIINameChars(data []byte) int {
 // It works directly on a byte buffer, decoding UTF-8 on the fly.
 // ASCII bytes (< 0x80) are handled without utf8.DecodeRune overhead.
 type UTF8Cursor struct {
-	buf     []byte
-	buflen  int
-	bufpos  int
-	column  int
-	in      io.Reader
-	lineno  int
-	readErr error // sticky non-EOF read error (e.g. a transcoding/decode error)
+	buf      []byte
+	buflen   int
+	bufpos   int
+	column   int
+	in       io.Reader
+	inMemory bool
+	lineno   int
+	readErr  error // sticky non-EOF read error (e.g. a transcoding/decode error)
 	// startText is the text before the first byte on line startLine, set by
 	// StartAt. Line puts it before the buffered text until an LF ends that line.
 	startText string
 	startLine int
+}
+
+type emptyReader struct{}
+
+func (emptyReader) Read([]byte) (int, error) { return 0, io.EOF }
+
+// NewUTF8CursorBytes reads data without copying it. The caller must not mutate
+// data while the cursor is in use.
+func NewUTF8CursorBytes(data []byte) *UTF8Cursor {
+	c := &UTF8Cursor{}
+	c.InitBytes(data)
+	return c
+}
+
+// InitBytes initializes a zero cursor to read data without copying it.
+func (c *UTF8Cursor) InitBytes(data []byte) {
+	c.buf = data
+	c.buflen = len(data)
+	c.column = 1
+	c.lineno = 1
+	c.in = emptyReader{}
+	c.inMemory = true
 }
 
 // defaultUTF8BufSize is the buffer size NewUTF8Cursor uses unless told otherwise.
@@ -213,6 +236,9 @@ func (c *UTF8Cursor) fillBuffer(minBytes int) error {
 	avail := c.buflen - c.bufpos
 	if avail >= minBytes {
 		return nil
+	}
+	if c.inMemory {
+		return io.EOF
 	}
 
 	// Compact only when the request does not fit after bufpos. Reading into

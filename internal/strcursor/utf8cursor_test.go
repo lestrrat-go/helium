@@ -16,6 +16,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUTF8CursorBytes(t *testing.T) {
+	data := []byte("abc\néф")
+	cur := strcursor.NewUTF8CursorBytes(data)
+	require.Equal(t, "abc", cur.PeekString(3))
+	require.NoError(t, cur.Advance(4))
+	require.Equal(t, 2, cur.LineNumber())
+	require.Equal(t, 1, cur.Column())
+	require.NoError(t, cur.Advance(4))
+	require.True(t, cur.Done())
+	require.NoError(t, cur.Err())
+	require.Equal(t, "éф", cur.Line())
+	rest, err := io.ReadAll(cur.Unused())
+	require.NoError(t, err)
+	require.Empty(t, rest)
+	require.Equal(t, "abc\néф", string(data))
+}
+
 func TestUTF8CursorZeroProgressReaderDoesNotHang(t *testing.T) {
 	cur := strcursor.NewUTF8Cursor(zeroProgressReader{})
 
