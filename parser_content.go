@@ -18,13 +18,13 @@ import (
 // including the closing ]]>) and returns it. The caller is responsible for
 // consuming ]]> and firing the SAX callback afterward, matching libxml2's
 // behavior of reporting the position after the closing delimiter.
-func (ctx *parserCtx) parseCDataContent() (string, error) {
+func (ctx *parserCtx) parseCDataContent() ([]byte, error) {
 	buf := bufferPool.Get()
 	defer releaseBuffer(buf)
 
 	cur := ctx.getCursor()
 	if cur == nil {
-		return "", errNoCursor
+		return nil, errNoCursor
 	}
 
 	off := 0
@@ -34,7 +34,7 @@ func (ctx *parserCtx) parseCDataContent() (string, error) {
 		// the whole run is buffered. Checking here also bounds cur.PeekAt(off)
 		// growth (and thus the cursor's internal buffer).
 		if ctx.nodeContentTooLong(buf.Len()) {
-			return "", ErrNodeContentTooLarge
+			return nil, ErrNodeContentTooLarge
 		}
 		b := cur.PeekAt(off)
 		if b == 0 {
@@ -53,7 +53,7 @@ func (ctx *parserCtx) parseCDataContent() (string, error) {
 		}
 		if b < 0x80 {
 			if !ctx.isLiteralChar(rune(b)) {
-				return "", ErrInvalidChar
+				return nil, ErrInvalidChar
 			}
 			buf.WriteByte(b)
 			off++
@@ -64,16 +64,18 @@ func (ctx *parserCtx) parseCDataContent() (string, error) {
 			break
 		}
 		if !ctx.isLiteralCharWidth(r, w) {
-			return "", ErrInvalidChar
+			return nil, ErrInvalidChar
 		}
 		buf.WriteRune(r)
 		off += w
 	}
 
 	if err := cur.Advance(off); err != nil {
-		return "", err
+		return nil, err
 	}
-	return buf.String(), nil
+	data := make([]byte, buf.Len())
+	copy(data, buf.Bytes())
+	return data, nil
 }
 
 func (pctx *parserCtx) parseMisc(ctx context.Context) error {
@@ -346,7 +348,7 @@ func (pctx *parserCtx) parseCDSect(ctx context.Context) error {
 	pctx.instate = psCDATA
 	defer func() { pctx.instate = psContent }()
 
-	str, err := pctx.parseCDataContent()
+	data, err := pctx.parseCDataContent()
 	if err != nil {
 		return pctx.error(ctx, err)
 	}
@@ -357,21 +359,21 @@ func (pctx *parserCtx) parseCDSect(ctx context.Context) error {
 
 	if pctx.treeBuilder != nil && !pctx.disableSAX {
 		if pctx.options.IsSet(parseNoCDATA) {
-			if err := pctx.fastCharacters([]byte(str)); err != nil {
+			if err := pctx.fastCharacters(data); err != nil {
 				return err
 			}
 		} else {
-			if err := pctx.fastCDataBlock([]byte(str)); err != nil {
+			if err := pctx.fastCDataBlock(data); err != nil {
 				return pctx.error(ctx, err)
 			}
 		}
 	} else if s := pctx.sax; s != nil && !pctx.disableSAX {
 		if pctx.options.IsSet(parseNoCDATA) {
-			if err := pctx.deliverCharacters(ctx, s.Characters, []byte(str)); err != nil {
+			if err := pctx.deliverCharacters(ctx, s.Characters, data); err != nil {
 				return err
 			}
 		} else {
-			switch err := s.CDataBlock(ctx, []byte(str)); err {
+			switch err := s.CDataBlock(ctx, data); err {
 			case nil, sax.ErrHandlerUnspecified:
 			default:
 				return pctx.error(ctx, err)

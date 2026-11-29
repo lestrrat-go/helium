@@ -14,6 +14,7 @@ import (
 	"github.com/lestrrat-go/helium/internal/iofs"
 	"github.com/lestrrat-go/helium/internal/lexicon"
 	"github.com/lestrrat-go/helium/internal/pool"
+	"github.com/lestrrat-go/helium/internal/saxctx"
 	"github.com/lestrrat-go/helium/internal/strcursor"
 	"github.com/lestrrat-go/helium/sax"
 )
@@ -276,17 +277,23 @@ type peScope struct {
 	external bool
 }
 
-type parserCtxKey struct{}
-
 func withParserCtx(ctx context.Context, pctx *parserCtx) context.Context {
-	return context.WithValue(ctx, parserCtxKey{}, pctx)
+	v := &saxctx.Values{Parser: pctx}
+	if prev := saxctx.Get(ctx); prev != nil {
+		v.Locator = prev.Locator
+	}
+	return saxctx.WithValues(ctx, v)
 }
 
 func getParserCtx(ctx context.Context) *parserCtx {
 	if ctx == nil {
 		return nil
 	}
-	pctx, _ := ctx.Value(parserCtxKey{}).(*parserCtx)
+	v := saxctx.Get(ctx)
+	if v == nil {
+		return nil
+	}
+	pctx, _ := v.Parser.(*parserCtx)
 	return pctx
 }
 

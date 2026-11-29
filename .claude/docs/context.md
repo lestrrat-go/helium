@@ -61,6 +61,9 @@ Module-wide rules for Go `context.Context` + package-specific payload objects.
 
 ## Internal Extra State
 
+- SAX callbacks carry parser state and the public document locator together through `internal/saxctx`. Each setter
+  replaces its own field and preserves the other, so a locator override cannot change the parser used by `StopParser`.
+
 - For internal-only execution state, use separate unexported key type + helper pair.
 - Pattern: `withXContext(ctx, state) context.Context` + `getXContext(ctx) *stateType`.
 - Keep helper unexported unless callers must read/write that state.

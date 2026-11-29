@@ -16,6 +16,76 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestParserAndSAXLocatorContextsAreIndependent(t *testing.T) {
+	parser := &parserCtx{}
+	other := &parserCtx{}
+	ctx := withParserCtx(t.Context(), parser)
+	ctx = sax.WithDocumentLocator(ctx, other)
+	require.True(t, getParserCtx(ctx) == parser)
+	require.True(t, sax.GetDocumentLocator(ctx) == other)
+
+	ctx = withParserCtx(ctx, other)
+	require.True(t, getParserCtx(ctx) == other)
+	require.True(t, sax.GetDocumentLocator(ctx) == other)
+	ctx = sax.WithDocumentLocator(ctx, nil)
+	require.True(t, getParserCtx(ctx) == other)
+	require.Nil(t, sax.GetDocumentLocator(ctx))
+}
+
+type wrappedEntityTreeBuilder struct{ *TreeBuilder }
+
+func TestEntityTextDOMReplay(t *testing.T) {
+	for _, replacement := range []string{"hello", "&#32;"} {
+		t.Run(replacement, func(t *testing.T) {
+			input := []byte(`<!DOCTYPE root [<!ENTITY e "` + replacement + `">]><root><a>&e;</a><a>&e;</a></root>`)
+			var output [2]bytes.Buffer
+			var marked [2]bool
+			for i := range output {
+				p := NewParser().SubstituteEntities(true)
+				if i == 1 {
+					p = p.SAXHandler(&wrappedEntityTreeBuilder{NewTreeBuilder()})
+				}
+				doc, err := p.Parse(t.Context(), input)
+				require.NoError(t, err)
+				require.NoError(t, NewWriter().WriteTo(&output[i], doc))
+				item := doc.DocumentElement().LastChild()
+				text, ok := item.FirstChild().(*Text)
+				require.True(t, ok)
+				marked[i] = text.fromCharRef
+				doc.Free()
+			}
+			require.Equal(t, output[1].String(), output[0].String())
+			require.Equal(t, marked[1], marked[0])
+		})
+	}
+}
+
+func TestEntityElementDOMReplay(t *testing.T) {
+	for _, replacement := range []string{`<part>hello</part>`, `<part>&#32;</part>`, `<part a='v'>hello</part>`, `<p:part xmlns:p='urn:x'>hello</p:part>`} {
+		t.Run(replacement, func(t *testing.T) {
+			input := []byte(`<!DOCTYPE root [<!ENTITY e "` + replacement + `">]><root><a>&e;</a><a>&e;</a></root>`)
+			var output [2]bytes.Buffer
+			var marked [2]bool
+			for i := range output {
+				p := NewParser().SubstituteEntities(true)
+				if i == 1 {
+					p = p.SAXHandler(&wrappedEntityTreeBuilder{NewTreeBuilder()})
+				}
+				doc, err := p.Parse(t.Context(), input)
+				require.NoError(t, err)
+				require.NoError(t, NewWriter().WriteTo(&output[i], doc))
+				part := doc.DocumentElement().LastChild().FirstChild()
+				text, ok := part.FirstChild().(*Text)
+				require.True(t, ok)
+				marked[i] = text.fromCharRef
+				doc.Free()
+			}
+			require.Equal(t, output[1].String(), output[0].String())
+			require.Equal(t, marked[1], marked[0])
+		})
+	}
+}
+
 // nilPEHandler embeds a TreeBuilder but reports every parameter entity as
 // "not declared but not an error" — i.e. returns (nil, nil) — which drives
 // parseStringPEReference down the branch that clears pctx.valid, in place of

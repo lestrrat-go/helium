@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lestrrat-go/helium/enum"
+	"github.com/lestrrat-go/helium/internal/strcursor"
 	"github.com/lestrrat-go/helium/internal/xmlchar"
 	"github.com/lestrrat-go/helium/sax"
 )
@@ -91,7 +92,7 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 		sizeBefore := pctx.sizeentcopy
 
 		if ent.EntityType() == enum.InternalGeneralEntity {
-			parsedEnt, err = pctx.parseBalancedChunkInternal(ctx, entityReplacementContent(ent))
+			parsedEnt, err = pctx.parseBalancedChunkInternal(ctx, ent.replacementText())
 			switch err {
 			case nil, errParseSucceeded:
 			default:
@@ -137,7 +138,7 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 	if ent.firstChild == nil {
 		if wasChecked != 0 && !parsedThisReference {
 			if ent.EntityType() == enum.InternalGeneralEntity {
-				parsedEnt, err = pctx.parseBalancedChunkInternal(ctx, entityReplacementContent(ent))
+				parsedEnt, err = pctx.parseBalancedChunkInternal(ctx, ent.replacementText())
 				_ = parsedEnt
 				switch err {
 				case nil, errParseSucceeded:
@@ -176,6 +177,11 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 	}
 
 	if pctx.replaceEntities {
+		if pctx.treeBuilder != nil && !pctx.disableSAX && ent.EntityType() == enum.InternalGeneralEntity && ent.firstChild == ent.lastChild {
+			if text, ok := ent.firstChild.(*Text); ok {
+				return pctx.fastReplayText(ctx, text)
+			}
+		}
 		savedEntityURI := pctx.currentEntityURI
 		if ent.EntityType() == enum.ExternalGeneralParsedEntity && ent.uri != "" {
 			pctx.currentEntityURI = ent.uri
@@ -190,13 +196,6 @@ func (pctx *parserCtx) parseReference(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-func entityReplacementContent(ent sax.Entity) []byte {
-	if entity, ok := ent.(*Entity); ok {
-		return entity.replacementContent()
-	}
-	return ent.Content()
 }
 
 func (pctx *parserCtx) replayEntityNode(ctx context.Context, n Node) error {
@@ -216,6 +215,23 @@ func (pctx *parserCtx) replayEntityNode(ctx context.Context, n Node) error {
 
 		if pctx.maxElemDepth > 0 && pctx.elemDepth > pctx.maxElemDepth {
 			return pctx.error(ctx, fmt.Errorf("xml: exceeded max depth"))
+		}
+		if pctx.treeBuilder != nil && !pctx.disableSAX && pctx.elem != nil && len(v.nsDefs) == 0 &&
+			v.properties == nil && v.Prefix() == "" && v.URI() == "" && v.firstChild == v.lastChild {
+			if text, ok := v.firstChild.(*Text); ok {
+				return pctx.fastReplayTextElement(v, text)
+			}
+		}
+		if pctx.treeBuilder != nil && !pctx.disableSAX && len(v.nsDefs) == 0 && v.properties == nil {
+			if err := pctx.fastStartElement(v.LocalName(), v.Prefix(), v.URI(), nil, 0); err != nil {
+				return err
+			}
+			for child := range Children(v) {
+				if err := pctx.replayEntityNode(ctx, child); err != nil {
+					return err
+				}
+			}
+			return pctx.fastEndElement()
 		}
 
 		namespaces := make([]sax.Namespace, 0, len(v.Namespaces()))
@@ -247,6 +263,9 @@ func (pctx *parserCtx) replayEntityNode(ctx context.Context, n Node) error {
 			return err
 		}
 	case *Text:
+		if pctx.treeBuilder != nil && !pctx.disableSAX {
+			return pctx.fastReplayText(ctx, v)
+		}
 		// Propagate the cached entity Text's char-reference origin so a general
 		// entity whose replacement text is a character reference (E15h) yields a
 		// non-ignorable whitespace Text node in the content, matching a direct
@@ -284,6 +303,18 @@ func (pctx *parserCtx) replayEntityNode(ctx context.Context, n Node) error {
 	default:
 		return nil
 	}
+}
+
+func (pctx *parserCtx) fastReplayText(ctx context.Context, text *Text) error {
+	if err := pctx.fastCharacters(text.rawContent()); err != nil {
+		return pctx.error(ctx, err)
+	}
+	if text.fromCharRef {
+		if last, ok := pctx.elem.LastChild().(*Text); ok {
+			last.fromCharRef = true
+		}
+	}
+	return nil
 }
 
 func accumulateDecimalCharRef(val int32, c rune) (int32, error) {
@@ -835,18 +866,28 @@ func (pctx *parserCtx) parseEntityRef(ctx context.Context) (ent *Entity, err err
 		return
 	}
 
-	name, err := pctx.parseName(ctx)
-	if err != nil {
-		err = pctx.error(ctx, ErrNameRequired)
-		return
+	var name string
+	if u8, ok := cur.(*strcursor.UTF8Cursor); ok && pctx.instate != psEOF && pctx.nameCacheFast != nil {
+		if scanned, _ := u8.ScanNCNameBytes(); len(scanned) > 0 && u8.PeekAt(len(scanned)) == ';' && !pctx.nameTooLong(len(scanned)) {
+			name = pctx.internNameBytes(scanned)
+			if err = u8.AdvanceNoNewline(len(scanned) + 1); err != nil {
+				return
+			}
+		}
 	}
-
-	if cur.Peek() != ';' {
-		err = pctx.error(ctx, ErrSemicolonRequired)
-		return
-	}
-	if err = cur.Advance(1); err != nil {
-		return
+	if name == "" {
+		name, err = pctx.parseName(ctx)
+		if err != nil {
+			err = pctx.error(ctx, ErrNameRequired)
+			return
+		}
+		if cur.Peek() != ';' {
+			err = pctx.error(ctx, ErrSemicolonRequired)
+			return
+		}
+		if err = cur.Advance(1); err != nil {
+			return
+		}
 	}
 
 	if ent, err = resolvePredefinedEntity(name); err == nil {

@@ -464,9 +464,15 @@ as time and memory that grow with depth. `BenchmarkStdlibXMLDecode` tokenizes th
 comparison.
 
 `BenchmarkParseFeatures` (`bench/parse_features_bench_test.go`) parses generated plain, namespace-heavy, CDATA,
-and internal-entity documents through DOM, SAX, and SAX via 64-byte reader chunks. Each case checks expanded text
+and internal-entity documents (plain, nested and markup replacements) through DOM, SAX, and SAX via 64-byte reader
+chunks. Each case checks expanded text
 before timing. Entity substitution is enabled throughout; entity cases compare the default amplification limit
 against `MaxEntityAmplification(-1)` (the 1 GiB ceiling still applies). `SetBytes` counts input bytes.
+`BenchmarkLibxml2Features` (`-tags libxml2bench`, cgo + system libxml2) parses the same inputs as a DOM, SAX and
+`xmlTextReader`, with `XML_PARSE_NOENT | XML_PARSE_NONET`; it checks expanded text outside the timed loop. Reader
+and SAX each have memory-input and 64-byte chunk cases. Go allocation counts
+exclude libxml2's C allocations. `BenchmarkStdlibFeatures` tokenizes the same plain, namespace and CDATA inputs;
+it omits entities because `encoding/xml` does not read general entity declarations from a DTD.
 
 `BenchmarkWrite` (`writer_test.go`) serializes the parsed `nvdcve_0.xml`, `relaxng/test/comps_0.xml`, and
 `relaxng/test/ISO19005-1-XMP_Packet.rng` (`xmprng`: every element `rng:`-prefixed, about thirty namespace

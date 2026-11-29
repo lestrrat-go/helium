@@ -3,8 +3,10 @@ package bench_test
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -55,21 +57,71 @@ func (h *featureHandler) GetEntity(_ context.Context, name string) (sax.Entity, 
 
 // BenchmarkParseFeatures compares the same documents with a DOM, SAX callbacks,
 // and SAX callbacks fed through 64-byte reads. All cases expand entities.
-func BenchmarkParseFeatures(b *testing.B) {
-	const count = 1000
-	cases := []struct{ name, prefix, item, suffix, text string }{
-		{"plain", `<root>`, `<item>hello world</item>`, `</root>`, "hello world"},
-		{"namespaces", `<root xmlns:a="urn:a" xmlns:b="urn:b">`, `<a:item b:id="123">hello world</a:item>`, `</root>`, "hello world"},
-		{"cdata", `<root>`, `<item><![CDATA[hello world]]></item>`, `</root>`, "hello world"},
-		{"entities", `<!DOCTYPE root [<!ENTITY e "hello world">]><root>`, `<item>&e;</item>`, `</root>`, "hello world"},
+const featureItemCount = 1000
+
+func featureCases() []struct{ name, prefix, item, suffix, text string } {
+	const rootClose = `</root>`
+	const featureText = "hello world"
+	return []struct{ name, prefix, item, suffix, text string }{
+		{"plain", `<root>`, `<item>hello world</item>`, rootClose, featureText},
+		{"namespaces", `<root xmlns:a="urn:a" xmlns:b="urn:b">`, `<a:item b:id="123">hello world</a:item>`, rootClose, featureText},
+		{"cdata", `<root>`, `<item><![CDATA[hello world]]></item>`, rootClose, featureText},
+		{"entities", `<!DOCTYPE root [<!ENTITY e "hello world">]><root>`, `<item>&e;</item>`, rootClose, featureText},
+		{"entities-nested", `<!DOCTYPE root [<!ENTITY word "hello world"><!ENTITY e "&word;">]><root>`, `<item>&e;</item>`, rootClose, featureText},
+		{"entities-markup", `<!DOCTYPE root [<!ENTITY e "<part>hello world</part>">]><root>`, `<item>&e;</item>`, rootClose, featureText},
 	}
-	for _, tc := range cases {
-		data := []byte(tc.prefix + strings.Repeat(tc.item, count) + tc.suffix)
+}
+
+// encoding/xml does not read general entity declarations from the DTD.
+func BenchmarkStdlibFeatures(b *testing.B) {
+	for _, tc := range featureCases() {
+		if strings.HasPrefix(tc.name, "entities") {
+			continue
+		}
+		data := []byte(tc.prefix + strings.Repeat(tc.item, featureItemCount) + tc.suffix)
+		b.Run(tc.name, func(b *testing.B) {
+			parse := func(check bool) error {
+				dec := xml.NewDecoder(bytes.NewReader(data))
+				var output strings.Builder
+				for {
+					token, err := dec.Token()
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						return err
+					}
+					if chars, ok := token.(xml.CharData); check && ok {
+						output.Write(chars)
+					}
+				}
+				if check && output.String() != strings.Repeat(tc.text, featureItemCount) {
+					return errors.New("text mismatch")
+				}
+				return nil
+			}
+			if err := parse(true); err != nil {
+				b.Fatal(err)
+			}
+			b.SetBytes(int64(len(data)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := parse(false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkParseFeatures(b *testing.B) {
+	for _, tc := range featureCases() {
+		data := []byte(tc.prefix + strings.Repeat(tc.item, featureItemCount) + tc.suffix)
 		limits := []struct {
 			name  string
 			value int
 		}{{"default-limit", 0}}
-		if tc.name == "entities" {
+		if strings.HasPrefix(tc.name, "entities") {
 			limits = append(limits, struct {
 				name  string
 				value int
@@ -108,8 +160,8 @@ func BenchmarkParseFeatures(b *testing.B) {
 							}
 							doc.Free()
 						}
-						if check && got != strings.Repeat(tc.text, count) {
-							return fmt.Errorf("text mismatch: got %d bytes, want %d", len(got), count*len(tc.text))
+						if check && got != strings.Repeat(tc.text, featureItemCount) {
+							return fmt.Errorf("text mismatch: got %d bytes, want %d", len(got), featureItemCount*len(tc.text))
 						}
 						return nil
 					}

@@ -12,6 +12,7 @@ import (
 	"github.com/lestrrat-go/helium/enum"
 	"github.com/lestrrat-go/helium/internal/iolimit"
 	"github.com/lestrrat-go/helium/internal/lexicon"
+	"github.com/lestrrat-go/helium/internal/saxctx"
 	"github.com/lestrrat-go/helium/internal/strcursor"
 	"github.com/lestrrat-go/helium/internal/xmlchar"
 	"github.com/lestrrat-go/helium/sax"
@@ -1085,7 +1086,40 @@ var errParseSucceeded = errors.New("parse succeeded")
 // still walking.
 var errEntityLoop = errors.New("entity loop")
 
-func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, chunk []byte) (Node, error) {
+// balancedChunkState gives each entity expansion a distinct parser and cursor.
+// Its inline stack entries avoid allocations for plain replacement text.
+type balancedChunkState struct {
+	parser  parserCtx
+	cursor  strcursor.UTF8Cursor
+	input   [1]any
+	values  saxctx.Values
+	node    [2]nodeEntry
+	root    Element
+	space   [2]int
+	nsCount [1]int
+	source  [32]byte
+}
+
+// plainEntityText reports whether a replacement is one nonblank ASCII text
+// run. Such a run needs no markup, character-reference or newline processing.
+func plainEntityText(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	nonblank := false
+	for i := range len(s) {
+		c := s[i]
+		if c < ' ' || c > '~' || c == '<' || c == '&' || c == ']' {
+			return false
+		}
+		if c != ' ' {
+			nonblank = true
+		}
+	}
+	return nonblank
+}
+
+func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, text string) (Node, error) {
 	pctx.depth++
 	defer func() { pctx.depth-- }()
 
@@ -1093,9 +1127,34 @@ func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, chunk []b
 		return nil, errEntityLoop
 	}
 
-	newctx := &parserCtx{}
-	if err := newctx.init(nil, bytes.NewReader(chunk), len(chunk)); err != nil {
-		return nil, err
+	state := &balancedChunkState{}
+	newctx := &state.parser
+	var chunk []byte
+	if len(text) <= len(state.source) {
+		chunk = state.source[:len(text)]
+		copy(chunk, text)
+	} else {
+		chunk = []byte(text)
+	}
+	state.cursor.InitBytes(chunk)
+	newctx.inputTab.Stack = state.input[:0]
+	newctx.spaceTab = state.space[:0]
+	newctx.nodeTab.Stack = state.node[:0]
+	newctx.nsNrTab = state.nsCount[:0]
+	// The fresh context receives limits and parser policy from the parent below.
+	newctx.inputLen = len(chunk)
+	newctx.pushInput(&state.cursor)
+	newctx.detectedEncoding = encUTF8
+	newctx.instate = psStart
+	newctx.wellFormed = true
+	newctx.spaceTab = append(newctx.spaceTab, -1)
+	newctx.cachedCursor = &state.cursor
+	if strings.IndexByte(text, '<') >= 0 {
+		if pctx.nameCache == nil {
+			pctx.nameCache = make(map[string]string)
+		}
+		newctx.nameCache = pctx.nameCache
+		newctx.nameCacheFast = pctx.nameCacheFast
 	}
 	defer func() {
 		_ = newctx.release()
@@ -1125,6 +1184,7 @@ func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, chunk []b
 	// reference must be parsed under XML 1.1 instead of the nested context's
 	// zero-value XML 1.0 default.
 	newctx.version = pctx.version
+	newctx.bodyNeverDone = pctx.bodyNeverDone
 	if pctx.elem != nil {
 		for _, ns := range collectInScopeNamespaces(pctx.elem) {
 			newctx.pushNS(ns.Prefix(), ns.URI())
@@ -1135,29 +1195,38 @@ func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, chunk []b
 	newctx.maxAmpl = pctx.maxAmpl
 	defer func() { pctx.sizeentcopy = newctx.sizeentcopy }()
 
-	newRoot, err := newctx.doc.CreateElement(pseudoRootName)
-	if err != nil {
-		return nil, err
-	}
+	newRoot := &state.root
+	newRoot.name = pseudoRootName
+	newRoot.etype = ElementNode
+	newRoot.doc = newctx.doc
 	newctx.pushNodeEntry(nodeEntry{local: pseudoRootName, qname: pseudoRootName, synthetic: true})
 	newctx.elem = newRoot
-	if err := newctx.doc.AddChild(newRoot); err != nil {
+	if err := appendFastChild(newctx.doc, newRoot); err != nil {
 		return nil, err
 	}
-	if err := newctx.switchEncoding(); err != nil {
-		return nil, err
-	}
-	innerCtx := withParserCtx(ctx, newctx)
-	innerCtx = sax.WithDocumentLocator(innerCtx, newctx)
-	if err := newctx.parseContentInput(innerCtx); err != nil {
-		return nil, err
-	}
-	// A clean parseContent may mask a transcoding/decode error (e.g. an unpaired
-	// UTF-16 surrogate the decoder replaced with U+FFFD) in this context's own
-	// byte stream. Surface it as fatal, inserting no U+FFFD, matching the
-	// document-level gate in parseDocument.
-	if err := newctx.cursorDecodeErr(); err != nil {
-		return nil, newctx.error(innerCtx, err)
+	state.values = saxctx.Values{Parser: newctx, Locator: newctx}
+	innerCtx := saxctx.WithValues(ctx, &state.values)
+	if newctx.treeBuilder == nil && newctx.sax != nil && !newctx.options.IsSet(parseRecover) &&
+		(newctx.charBufferSize <= 0 || len(chunk) <= newctx.charBufferSize) &&
+		!newctx.nodeContentTooLong(len(chunk)) && plainEntityText(text) {
+		newctx.instate = psContent
+		if err := newctx.pollErr(innerCtx); err != nil {
+			return nil, err
+		}
+		if err := state.cursor.AdvanceFast(len(chunk)); err != nil {
+			return nil, err
+		}
+		newctx.charBuf = []byte(text)
+		if err := newctx.deliverCharacters(innerCtx, newctx.sax.Characters, newctx.charBuf); err != nil {
+			return nil, err
+		}
+		if err := newctx.pollErr(innerCtx); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := newctx.parseContent(innerCtx, &state.cursor); err != nil {
+			return nil, err
+		}
 	}
 	// The replacement text must be well balanced with respect to element nesting
 	// (WFC: parsed entities must be well-formed; XML §4.3.2). parseContent stops
@@ -1165,7 +1234,7 @@ func (pctx *parserCtx) parseBalancedChunkInternal(ctx context.Context, chunk []b
 	// pseudo-root), leaving that end-tag — and anything after it — unconsumed. A
 	// non-exhausted cursor here therefore means the entity opens with, or crosses,
 	// an element boundary (e.g. "</foo><foo>"), which is a fatal error.
-	if lc := newctx.getCursor(); lc != nil && !lc.Done() {
+	if !state.cursor.Done() {
 		return nil, newctx.error(innerCtx, ErrEntityNotWellBalanced)
 	}
 
