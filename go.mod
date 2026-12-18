@@ -1,6 +1,6 @@
 module github.com/lestrrat-go/helium
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/dlclark/regexp2 v1.12.0
