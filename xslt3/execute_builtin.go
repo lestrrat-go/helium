@@ -137,7 +137,11 @@ func (ec *execContext) onNoMatchShallowCopy(ctx context.Context, node helium.Nod
 			_ = newElem.DeclareNamespace(ns.Prefix(), ns.URI())
 		}
 		if srcElem.URI() != "" {
-			_ = newElem.SetActiveNamespace(srcElem.Prefix(), srcElem.URI())
+			// SetNamespace reproduces the source even when one of its own
+			// declarations binds the same prefix to another URI.
+			if ns, err := ec.resultDoc.CreateNamespace(srcElem.Prefix(), srcElem.URI()); err == nil {
+				newElem.SetNamespace(ns)
+			}
 		}
 		if err := ec.addNode(newElem); err != nil {
 			return err

@@ -28,7 +28,8 @@ All error formatting matches libxml2 output for golden test compatibility.
   installs a fresh `Namespace` while `AddNamespaceDecl` installs the caller's object, both leaving the
   replaced object unmodified; `AddNamespaceDecl` applies the same rule and returns the same `%w`-wrapped
   `ErrInvalidOperation` on a conflict — a nil ns returns `ErrNilNode` instead). These methods do not reconcile
-  a conflict introduced afterward by `SetActiveNamespace`/`SetNamespace`; keeping one `xmlns:prefix` per
+  a conflict introduced afterward by `SetNamespace`; `SetActiveNamespace` returns the same wrapped sentinel
+  when an element's declaration or attribute binds the prefix to another URI; keeping one `xmlns:prefix` per
   element across all mutators is a serializer-level concern.
 - **`ErrNodeContentTooLarge`** (`errors.go`) — sentinel returned when a single indivisible content run — a
   CDATA section (`parseCDataContent`), comment body (`parseComment`), processing-instruction body (`parsePI`),

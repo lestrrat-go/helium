@@ -3,6 +3,9 @@ package helium
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lestrrat-go/helium/internal/lexicon"
+	"github.com/lestrrat-go/helium/internal/xmlchar"
 )
 
 // Element represents an XML element node (libxml2: xmlNode with type XML_ELEMENT_NODE).
@@ -23,6 +26,115 @@ func newElement(name string) *Element {
 	e.name = name
 	e.etype = ElementNode
 	return &e
+}
+
+// SetLocalName changes the element's local name in place (libxml2:
+// xmlNodeSetName). The namespace, prefix, declarations, attributes, children and
+// position are unchanged. Attribute types assigned from a DTD keep the values
+// they got for the old name. It returns a %w-wrapped ErrInvalidOperation,
+// leaving the element unchanged, when local is not a valid NCName.
+func (n *Element) SetLocalName(local string) error {
+	if !xmlchar.IsValidNCName(local) {
+		return fmt.Errorf("%w: invalid element local name %q", ErrInvalidOperation, local)
+	}
+	n.name = local
+	n.invalidateQName()
+	return nil
+}
+
+// SetName changes the element's namespace and local name in place.
+//
+// A non-empty nsuri must be declared on the element or an ancestor, by a
+// declaration that no closer declaration of the same prefix shadows. The
+// element's current URI then keeps the current prefix. Any other URI takes the
+// prefix of the nearest such declaration that no attribute of the element binds
+// to another URI. That declaration may be the default namespace, which leaves
+// the name unprefixed. SetName never adds a declaration for a non-empty nsuri.
+//
+// An empty nsuri puts the element in no namespace. SetName never adds xmlns="",
+// so it returns an error when a default namespace would apply to the unprefixed
+// name: one declared on the element or an ancestor, or used by an ancestor's own
+// name.
+//
+// It returns a %w-wrapped ErrInvalidOperation, leaving the element unchanged,
+// when local is not a valid NCName, when nsuri has no usable declaration, or when
+// nsuri is empty and a default namespace would apply to the element.
+func (n *Element) SetName(nsuri, local string) error {
+	if !xmlchar.IsValidNCName(local) {
+		return fmt.Errorf("%w: invalid element local name %q", ErrInvalidOperation, local)
+	}
+	if nsuri == "" {
+		if uri := n.inScopeDefaultURI(); uri != "" {
+			return fmt.Errorf("%w: default namespace %q would apply to element %q in no namespace", ErrInvalidOperation, uri, local)
+		}
+		n.SetNamespace(nil)
+		return n.SetLocalName(local)
+	}
+
+	// The xml namespace is bound without a declaration.
+	keepsXML := nsuri == n.URI() && nsuri == lexicon.NamespaceXML
+	if !keepsXML {
+		ns := n.declarationForURI(nsuri)
+		if ns == nil {
+			return fmt.Errorf("%w: namespace %q has no usable declaration in scope", ErrInvalidOperation, nsuri)
+		}
+		if nsuri != n.URI() {
+			n.SetNamespace(ns)
+		}
+	}
+	return n.SetLocalName(local)
+}
+
+// declarationForURI returns the nearest unshadowed declaration of uri, on n or
+// an ancestor, whose prefix n's attributes do not bind to another URI.
+func (n *Element) declarationForURI(uri string) *Namespace {
+	seen := make(map[string]struct{})
+	for cur := Node(n); cur != nil; cur = cur.Parent() {
+		e, ok := cur.(*Element)
+		if !ok {
+			continue
+		}
+		for _, ns := range e.nsDefs {
+			if ns == nil {
+				continue
+			}
+			prefix := ns.Prefix()
+			if _, shadowed := seen[prefix]; shadowed {
+				continue
+			}
+			seen[prefix] = struct{}{}
+			if ns.URI() != uri {
+				continue
+			}
+			if prefix != "" && n.attributeConflictsPrefix(prefix, uri) {
+				continue
+			}
+			return ns
+		}
+	}
+	return nil
+}
+
+// inScopeDefaultURI returns the default namespace that would apply to an
+// unprefixed name on n in the serialized form if the name itself bound none: the
+// one n declares, else the one an ancestor declares or uses for its own name (the
+// writer declares the latter).
+func (n *Element) inScopeDefaultURI() string {
+	for cur := Node(n); cur != nil; cur = cur.Parent() {
+		e, ok := cur.(*Element)
+		if !ok {
+			continue
+		}
+		if e != n && e.ns != nil && e.ns.Prefix() == "" && e.ns.URI() != "" {
+			return e.ns.URI()
+		}
+		for _, ns := range e.nsDefs {
+			if ns != nil && ns.Prefix() == "" {
+				return ns.URI()
+			}
+		}
+	}
+	return ""
 }
 
 // AddChild adds a new child node to the end of the children nodes (libxml2: xmlAddChild).

@@ -1866,6 +1866,27 @@ func (n *node) prefixConflictsInUse(prefix, uri string) bool {
 	if n.ns != nil && n.ns.Prefix() == prefix && n.ns.URI() != uri {
 		return true
 	}
+	return n.attributeConflictsPrefix(prefix, uri)
+}
+
+// prefixBoundElsewhere reports whether this element's own declarations or its
+// attributes bind prefix to a URI other than uri. The element's active namespace
+// is not considered, because this guards replacing it.
+func (n *node) prefixBoundElsewhere(prefix, uri string) bool {
+	if n.etype != ElementNode {
+		return false
+	}
+	for _, ns := range n.nsDefs {
+		if ns != nil && ns.Prefix() == prefix && ns.URI() != uri {
+			return true
+		}
+	}
+	return n.attributeConflictsPrefix(prefix, uri)
+}
+
+// attributeConflictsPrefix reports whether an attribute with a non-empty prefix
+// binds prefix to a URI other than uri.
+func (n *node) attributeConflictsPrefix(prefix, uri string) bool {
 	seen := make(map[*docnode]struct{})
 	for attr := n.properties; attr != nil; attr = attr.NextAttribute() {
 		key := attr.baseDocNode()
@@ -1909,7 +1930,7 @@ func (n *node) prefixConflictsInUse(prefix, uri string) bool {
 //     n.ns/attr.ns that aliases it is unaffected).
 //
 // This method does NOT reconcile a conflict introduced AFTER declaration by
-// SetActiveNamespace/SetNamespace, which set the node's active namespace independently
+// SetNamespace, which sets the node's active namespace without a conflict check
 // and may bind prefix to a different URI than an nsDefs entry. Guaranteeing at
 // most one xmlns:prefix per element across all mutators is a serializer-level
 // concern, outside this method's scope.
@@ -1985,7 +2006,7 @@ func (n *node) replaceNamespaceDeclaration(i int, prefix, uri string) error {
 //     holding it is unaffected).
 //
 // Like DeclareNamespace, this does NOT reconcile a conflict introduced AFTER
-// declaration by SetActiveNamespace/SetNamespace; keeping at most one xmlns:prefix per
+// declaration by SetNamespace; keeping at most one xmlns:prefix per
 // element across all mutators is a serializer-level concern outside this method's
 // scope.
 //
@@ -2031,9 +2052,24 @@ func (n *node) AddNamespaceDecl(ns *Namespace) error {
 	return nil
 }
 
-// SetActiveNamespace declares a namespace and sets it as this node's active
-// namespace.
+// SetActiveNamespace sets this node's active namespace to prefix bound to uri.
+// It does not add a declaration to the node's declarations (nsDefs); use
+// DeclareNamespace for that.
+//
+// On an element it returns a %w-wrapped ErrInvalidOperation, leaving the tree
+// unchanged, when the element's own declaration or one of its attributes already
+// binds prefix to a URI other than uri. This is the conflict DeclareNamespace
+// rejects. A declaration on an ancestor may be shadowed.
 func (n *node) SetActiveNamespace(prefix, uri string) error {
+	if n.prefixBoundElsewhere(prefix, uri) {
+		return fmt.Errorf("cannot bind namespace prefix %q to %q while this element binds it to another URI: %w", prefix, uri, ErrInvalidOperation)
+	}
+	return n.bindActiveNamespace(prefix, uri)
+}
+
+// bindActiveNamespace is SetActiveNamespace without the conflict check, for
+// copying a node whose bindings must be reproduced as they are.
+func (n *node) bindActiveNamespace(prefix, uri string) error {
 	ns, err := n.doc.CreateNamespace(prefix, uri)
 	if err != nil {
 		return err
@@ -2043,8 +2079,11 @@ func (n *node) SetActiveNamespace(prefix, uri string) error {
 	return nil
 }
 
-// SetNamespace sets the node's active namespace to an existing Namespace object
-// without creating a new declaration.
+// SetNamespace is a low-level call that regular users should not use: to rename
+// an element or change its namespace, use Element.SetName. It sets the node's
+// active namespace to ns as given. It does not check whether a declaration or
+// attribute binds ns's prefix to another URI, and it does not add a declaration,
+// so it can leave a tree whose serialized form differs from the tree in memory.
 //
 // When ns is slab-backed by a DIFFERENT document than this node's owner, that
 // source document is marked so its Free will not recycle the namespace slab out

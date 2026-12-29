@@ -46,9 +46,13 @@ func (ec *execContext) execLiteralResultElement(ctx context.Context, inst *liter
 	// Set the element's own namespace
 	prefixExcluded := false
 	if inst.Namespace != "" {
-		if err := elem.SetActiveNamespace(inst.Prefix, inst.Namespace); err != nil {
+		// SetNamespace, because xsl:namespace-alias can leave a declaration that
+		// binds this prefix to another URI; DeclareNamespace below replaces it.
+		active, err := doc.CreateNamespace(inst.Prefix, inst.Namespace)
+		if err != nil {
 			return err
 		}
+		elem.SetNamespace(active)
 		// Ensure the namespace declaration is present for serialization.
 		// SetActiveNamespace only sets n.ns; we also need it in nsDefs.
 		// However, if the prefix was excluded (not in inst.Namespaces), defer

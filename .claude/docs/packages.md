@@ -444,7 +444,8 @@ XML parsing, DOM tree, serialization. Entry point for all XML processing.
   `DeclareNamespace` installs a FRESH `*Namespace`, `AddNamespaceDecl` installs the CALLER's object; both
   leave the prior slot object unmutated, so an aliasing `n.ns`/`attr.ns` or a caller-retained handle is
   unaffected. These methods do NOT reconcile a conflict introduced AFTER declaration by
-  `SetActiveNamespace`/`SetNamespace` (which set the active namespace independently); keeping at most one
+  `SetNamespace` (which performs no conflict check; `SetActiveNamespace` rejects a prefix that a declaration or
+  attribute on the element binds to another URI); keeping at most one
   `xmlns:prefix` per element across ALL mutators is a serializer-level concern, outside their scope. The
   writer enforces it: `dropConflictingActiveNS` drops any `nsDefs` declaration for the active namespace's
   prefix at a different URI (generalizing the `xmlns=""` default-namespace precedent; the active binding
@@ -453,7 +454,7 @@ XML parsing, DOM tree, serialization. Entry point for all XML processing.
   attributes) wins. No-op for parsed documents. Residual limitation: a NAME needing prefix `p` at URI Y while
   an ATTRIBUTE needs `p` at URI X is unsatisfiable with one prefix; the writer lets the name win, mis-binding
   the attribute; it synthesizes no fresh prefix. A caller that rebinds an in-use prefix must clear the use
-  itself — reassign the active namespace (`SetActiveNamespace`/`SetNamespace`) and any prefixed attribute;
+  itself — reassign the active namespace (`SetNamespace`) and any prefixed attribute;
   `RemoveNamespaceByPrefix` alone drops only the nsDefs entry, not the `n.ns`/attribute use, so a rebind still
   rejects while that use remains. Caller owns any ns passed to `AddNamespaceDecl` and must not share it across
   independently-mutated nodes

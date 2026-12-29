@@ -109,7 +109,7 @@ func TestWriteNamespaces(t *testing.T) {
 			// A declared default that conflicts with the element's active default: the
 			// active binding wins and only one xmlns is emitted, so the output reparses.
 			require.NoError(t, root.DeclareNamespace("", "urn:declared"))
-			require.NoError(t, root.SetActiveNamespace("", "urn:active"))
+			root.SetNamespace(helium.NewNamespace("", "urn:active"))
 
 			str, err := helium.WriteString(doc)
 			require.NoError(t, err)
@@ -226,29 +226,10 @@ func TestSerializerNSReconcile(t *testing.T) {
 	// the serializer-level guarantee that an
 	// element serializes AT MOST ONE xmlns:<prefix> regardless of which mutator
 	// created a prefix conflict. The conflict a well-formed DOM cannot express in
-	// its own setters is introduced by SetActiveNamespace/SetNamespace AFTER a declaration:
+	// its own setters is introduced by SetNamespace AFTER a declaration:
 	// nsDefs binds prefix→X while the active namespace binds the same prefix→Y.
 	t.Run("reconcile", func(t *testing.T) {
 		t.Run("active vs nsDefs conflict: one xmlns:p, active wins", func(t *testing.T) {
-			t.Parallel()
-			doc := helium.NewDefaultDocument()
-			root, err := doc.CreateElement("root")
-			require.NoError(t, err)
-			require.NoError(t, doc.SetDocumentElement(root))
-
-			require.NoError(t, root.DeclareNamespace("p", "urn:declared"))
-			// SetActiveNamespace rebinds p on the active namespace to a different URI.
-			// The DOM setters reject this via DeclareNamespace, but SetActiveNamespace
-			// sets n.ns independently and does not, so the conflict reaches the writer.
-			require.NoError(t, root.SetActiveNamespace("p", "urn:active"))
-
-			str := serializeAndReparse(t, doc)
-			require.Equal(t, 1, strings.Count(str, `xmlns:p=`), "exactly one xmlns:p emitted: %s", str)
-			require.Contains(t, str, `xmlns:p="urn:active"`, "active binding wins (element name uses it)")
-			require.NotContains(t, str, `urn:declared`, "conflicting nsDefs binding is suppressed")
-		})
-
-		t.Run("SetNamespace object form after declare: one xmlns:p, active wins", func(t *testing.T) {
 			t.Parallel()
 			doc := helium.NewDefaultDocument()
 			root, err := doc.CreateElement("root")
@@ -260,7 +241,8 @@ func TestSerializerNSReconcile(t *testing.T) {
 
 			str := serializeAndReparse(t, doc)
 			require.Equal(t, 1, strings.Count(str, `xmlns:p=`), "exactly one xmlns:p emitted: %s", str)
-			require.Contains(t, str, `xmlns:p="urn:active"`)
+			require.Contains(t, str, `xmlns:p="urn:active"`, "active binding wins (element name uses it)")
+			require.NotContains(t, str, `urn:declared`, "conflicting nsDefs binding is suppressed")
 		})
 
 		t.Run("default namespace conflict still reconciled", func(t *testing.T) {
@@ -271,7 +253,7 @@ func TestSerializerNSReconcile(t *testing.T) {
 			require.NoError(t, doc.SetDocumentElement(root))
 
 			require.NoError(t, root.DeclareNamespace("", "urn:d1"))
-			require.NoError(t, root.SetActiveNamespace("", "urn:d2"))
+			root.SetNamespace(helium.NewNamespace("", "urn:d2"))
 
 			str, err := helium.WriteString(doc)
 			require.NoError(t, err)
@@ -288,7 +270,7 @@ func TestSerializerNSReconcile(t *testing.T) {
 			require.NoError(t, root.SetActiveNamespace("p", "urn:active"))
 			// The DOM setter guards this direction, so the conflict never reaches the
 			// writer through DeclareNamespace: the only path to a serialized conflict
-			// is SetActiveNamespace/SetNamespace AFTER declaration.
+			// is SetNamespace AFTER declaration.
 			require.Error(t, root.DeclareNamespace("p", "urn:declared"))
 		})
 	})
