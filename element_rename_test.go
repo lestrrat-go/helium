@@ -184,6 +184,23 @@ func TestElementSetName(t *testing.T) {
 		require.Equal(t, "t", child.LocalName())
 	})
 
+	t.Run("current URI without a declaration", func(t *testing.T) {
+		doc := helium.NewDefaultDocument()
+		e, err := doc.CreateElement("t")
+		require.NoError(t, err)
+		require.NoError(t, e.SetActiveNamespace("p", renameNSP))
+		require.ErrorIs(t, e.SetName(renameNSP, "u"), helium.ErrInvalidOperation)
+		require.Equal(t, "p:t", e.Name())
+	})
+
+	t.Run("xml namespace needs no declaration", func(t *testing.T) {
+		doc, err := helium.NewParser().Parse(t.Context(), []byte(`<r><xml:t/></r>`))
+		require.NoError(t, err)
+		e := find(doc)
+		require.NoError(t, e.SetName(e.URI(), "u"))
+		require.Equal(t, "xml:u", e.Name())
+	})
+
 	t.Run("prefix held by an attribute is skipped", func(t *testing.T) {
 		doc := helium.NewDefaultDocument()
 		root, err := doc.CreateElement("r")

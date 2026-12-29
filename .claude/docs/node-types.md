@@ -38,9 +38,9 @@ On an element, `SetActiveNamespace` returns a `%w`-wrapped `ErrInvalidOperation`
 element's own declaration or one of its attributes binds the prefix to another URI; shadowing an ancestor's
 declaration is allowed. `SetNamespace` is a low-level call that returns nothing, performs no
 check, and adds no declaration. `Element.SetLocalName(local)` changes
-only the local name and rejects a non-NCName with `ErrInvalidOperation`. `Element.SetName(nsuri, local)` changes both
-using only declarations already in scope: the current URI keeps its prefix, another URI takes the nearest unshadowed
-declaration, and an empty URI is rejected when a default namespace would apply to the element.
+only the local name and rejects a non-NCName with `ErrInvalidOperation`. `Element.SetName(nsuri, local)` changes both. A non-empty URI must
+have an unshadowed declaration in scope: the current URI keeps its prefix, another URI takes the nearest declaration.
+An empty URI is rejected when a default namespace would apply to the element, since `SetName` never adds `xmlns=""`.
 
 ## Namespace Storage (critical)
 
