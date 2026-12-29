@@ -7,6 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	renameNSP = "urn:p"
+	renameNSX = "urn:x"
+)
+
 func TestSetActiveNamespaceClash(t *testing.T) {
 	parse := func(t *testing.T, src string) (*helium.Document, *helium.Element) {
 		t.Helper()
@@ -83,7 +88,7 @@ func TestElementSetLocalName(t *testing.T) {
 
 	require.NoError(t, a.SetLocalName("z"))
 	require.Equal(t, "p:z", a.Name())
-	require.Equal(t, "urn:p", a.URI())
+	require.Equal(t, renameNSP, a.URI())
 	require.True(t, a == doc.GetElementByID("i"))
 	out, err := helium.WriteString(doc)
 	require.NoError(t, err)
@@ -114,15 +119,15 @@ func TestElementSetName(t *testing.T) {
 		nsuri string
 		qname string // empty means SetName must fail
 	}{
-		{name: "current URI keeps prefix", src: `<r xmlns:a="urn:x" xmlns:b="urn:x"><b:t/></r>`, nsuri: "urn:x", qname: "b:u"},
-		{name: "declared on element", src: `<r><t xmlns:p="urn:p"/></r>`, nsuri: "urn:p", qname: "p:u"},
-		{name: "declared on ancestor", src: `<r xmlns:p="urn:p"><m><t/></m></r>`, nsuri: "urn:p", qname: "p:u"},
+		{name: "current URI keeps prefix", src: `<r xmlns:a="urn:x" xmlns:b="urn:x"><b:t/></r>`, nsuri: renameNSX, qname: "b:u"},
+		{name: "declared on element", src: `<r><t xmlns:p="urn:p"/></r>`, nsuri: renameNSP, qname: "p:u"},
+		{name: "declared on ancestor", src: `<r xmlns:p="urn:p"><m><t/></m></r>`, nsuri: renameNSP, qname: "p:u"},
 		{name: "default declaration", src: `<r xmlns="urn:d" xmlns:p="urn:p"><p:t/></r>`, nsuri: "urn:d", qname: "u"},
-		{name: "nearest declaration", src: `<r xmlns:far="urn:x"><m xmlns:near="urn:x"><t/></m></r>`, nsuri: "urn:x", qname: "near:u"},
-		{name: "shadowed declaration skipped", src: `<r xmlns:p="urn:x" xmlns:q="urn:x"><m xmlns:p="urn:other"><t/></m></r>`, nsuri: "urn:x", qname: "q:u"},
-		{name: "only declaration shadowed", src: `<r xmlns:p="urn:x"><t xmlns:p="urn:other"/></r>`, nsuri: "urn:x"},
-		{name: "undeclared", src: `<r><t/></r>`, nsuri: "urn:x"},
-		{name: "declared on sibling only", src: `<r><s xmlns:p="urn:x"/><t/></r>`, nsuri: "urn:x"},
+		{name: "nearest declaration", src: `<r xmlns:far="urn:x"><m xmlns:near="urn:x"><t/></m></r>`, nsuri: renameNSX, qname: "near:u"},
+		{name: "shadowed declaration skipped", src: `<r xmlns:p="urn:x" xmlns:q="urn:x"><m xmlns:p="urn:other"><t/></m></r>`, nsuri: renameNSX, qname: "q:u"},
+		{name: "only declaration shadowed", src: `<r xmlns:p="urn:x"><t xmlns:p="urn:other"/></r>`, nsuri: renameNSX},
+		{name: "undeclared", src: `<r><t/></r>`, nsuri: renameNSX},
+		{name: "declared on sibling only", src: `<r><s xmlns:p="urn:x"/><t/></r>`, nsuri: renameNSX},
 		{name: "no namespace", src: `<r xmlns:p="urn:p"><p:t/></r>`, qname: "u"},
 		{name: "no namespace below undeclared default", src: `<r xmlns="urn:d"><m xmlns=""><t/></m></r>`, qname: "u"},
 		{name: "no namespace captured by inherited default", src: `<r xmlns="urn:d" xmlns:p="urn:p"><p:t/></r>`},
@@ -183,12 +188,12 @@ func TestElementSetName(t *testing.T) {
 		doc := helium.NewDefaultDocument()
 		root, err := doc.CreateElement("r")
 		require.NoError(t, err)
-		require.NoError(t, root.DeclareNamespace("p", "urn:x"))
+		require.NoError(t, root.DeclareNamespace("p", renameNSX))
 		child, err := doc.CreateElement("t")
 		require.NoError(t, err)
 		require.NoError(t, root.AddChild(child))
 		require.NoError(t, child.SetAttributeNS("k", "v", helium.NewNamespace("p", "urn:other")))
-		require.ErrorIs(t, child.SetName("urn:x", "u"), helium.ErrInvalidOperation)
+		require.ErrorIs(t, child.SetName(renameNSX, "u"), helium.ErrInvalidOperation)
 		require.Equal(t, "t", child.Name())
 	})
 
