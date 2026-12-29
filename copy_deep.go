@@ -316,7 +316,7 @@ func (dc *deepCopier) bindNamespacesEntityReplacement(src, elem *Element) error 
 		}
 	}
 	if ns := src.Namespace(); ns != nil {
-		return elem.SetActiveNamespace(ns.Prefix(), ns.URI())
+		return elem.bindActiveNamespace(ns.Prefix(), ns.URI())
 	}
 	return nil
 }
@@ -345,7 +345,7 @@ func (dc *deepCopier) bindNamespacesOverDeclare(src, elem *Element) error {
 					return err
 				}
 			}
-			if err := elem.SetActiveNamespace(ns.Prefix(), ns.URI()); err != nil {
+			if err := elem.bindActiveNamespace(ns.Prefix(), ns.URI()); err != nil {
 				return err
 			}
 		}

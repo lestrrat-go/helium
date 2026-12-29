@@ -473,9 +473,13 @@ func shallowCopyElement(src *helium.Element, doc *helium.Document) (*helium.Elem
 					return nil, err
 				}
 			}
-			if err := elem.SetActiveNamespace(ns.Prefix(), ns.URI()); err != nil {
+			// SetNamespace reproduces the source even when one of its own
+			// declarations binds the same prefix to another URI.
+			active, err := doc.CreateNamespace(ns.Prefix(), ns.URI())
+			if err != nil {
 				return nil, err
 			}
+			elem.SetNamespace(active)
 		}
 	}
 

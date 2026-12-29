@@ -3,6 +3,8 @@ package helium
 import (
 	"fmt"
 	"strings"
+
+	"github.com/lestrrat-go/helium/internal/xmlchar"
 )
 
 // Element represents an XML element node (libxml2: xmlNode with type XML_ELEMENT_NODE).
@@ -23,6 +25,107 @@ func newElement(name string) *Element {
 	e.name = name
 	e.etype = ElementNode
 	return &e
+}
+
+// SetLocalName changes the element's local name in place (libxml2:
+// xmlNodeSetName). The namespace, prefix, declarations, attributes, children and
+// position are unchanged. Attribute types assigned from a DTD keep the values
+// they got for the old name. It returns a %w-wrapped ErrInvalidOperation,
+// leaving the element unchanged, when local is not a valid NCName.
+func (n *Element) SetLocalName(local string) error {
+	if !xmlchar.IsValidNCName(local) {
+		return fmt.Errorf("%w: invalid element local name %q", ErrInvalidOperation, local)
+	}
+	n.name = local
+	n.invalidateQName()
+	return nil
+}
+
+// SetName changes the element's namespace and local name in place. It never
+// adds or changes a namespace declaration.
+//
+// nsuri selects the namespace as follows. An empty nsuri puts the element in no
+// namespace. The element's current URI keeps the current prefix. Any other URI
+// takes the prefix of the nearest declaration of it, on the element or an
+// ancestor, that no closer declaration of the same prefix shadows and that no
+// attribute of the element binds to another URI. That declaration may be the
+// default namespace, which leaves the name unprefixed.
+//
+// It returns a %w-wrapped ErrInvalidOperation, leaving the element unchanged,
+// when local is not a valid NCName, when nsuri has no usable declaration, or when
+// nsuri is empty and a default namespace in scope would apply to the element.
+func (n *Element) SetName(nsuri, local string) error {
+	if !xmlchar.IsValidNCName(local) {
+		return fmt.Errorf("%w: invalid element local name %q", ErrInvalidOperation, local)
+	}
+	switch nsuri {
+	case "":
+		if uri := n.inScopeDefaultURI(); uri != "" {
+			return fmt.Errorf("%w: default namespace %q would apply to element %q in no namespace", ErrInvalidOperation, uri, local)
+		}
+		n.SetNamespace(nil)
+	case n.URI():
+	default:
+		ns := n.declarationForURI(nsuri)
+		if ns == nil {
+			return fmt.Errorf("%w: namespace %q has no usable declaration in scope", ErrInvalidOperation, nsuri)
+		}
+		n.SetNamespace(ns)
+	}
+	n.name = local
+	n.invalidateQName()
+	return nil
+}
+
+// declarationForURI returns the nearest unshadowed declaration of uri, on n or
+// an ancestor, whose prefix n's attributes do not bind to another URI.
+func (n *Element) declarationForURI(uri string) *Namespace {
+	seen := make(map[string]struct{})
+	for cur := Node(n); cur != nil; cur = cur.Parent() {
+		e, ok := cur.(*Element)
+		if !ok {
+			continue
+		}
+		for _, ns := range e.nsDefs {
+			if ns == nil {
+				continue
+			}
+			prefix := ns.Prefix()
+			if _, shadowed := seen[prefix]; shadowed {
+				continue
+			}
+			seen[prefix] = struct{}{}
+			if ns.URI() != uri {
+				continue
+			}
+			if prefix != "" && n.attributeConflictsPrefix(prefix, uri) {
+				continue
+			}
+			return ns
+		}
+	}
+	return nil
+}
+
+// inScopeDefaultURI returns the default namespace that the serialized form of n
+// would have if n's name itself bound none: the one n declares, else the one an
+// ancestor declares or uses for its own name (the writer declares the latter).
+func (n *Element) inScopeDefaultURI() string {
+	for cur := Node(n); cur != nil; cur = cur.Parent() {
+		e, ok := cur.(*Element)
+		if !ok {
+			continue
+		}
+		if e != n && e.ns != nil && e.ns.Prefix() == "" && e.ns.URI() != "" {
+			return e.ns.URI()
+		}
+		for _, ns := range e.nsDefs {
+			if ns != nil && ns.Prefix() == "" {
+				return ns.URI()
+			}
+		}
+	}
+	return ""
 }
 
 // AddChild adds a new child node to the end of the children nodes (libxml2: xmlAddChild).

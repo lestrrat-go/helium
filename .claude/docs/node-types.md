@@ -34,6 +34,14 @@ Fields:
 Methods: `DeclareNamespace(prefix, uri)`, `SetActiveNamespace(prefix, uri)`, `Namespace()`, `Namespaces()`, `Prefix()`,
 `URI()`, `Name()` (qualifies with prefix: `prefix:localname`)
 
+On an element, `SetActiveNamespace` returns a `%w`-wrapped `ErrInvalidOperation` and changes nothing when the
+element's own declaration or one of its attributes binds the prefix to another URI; shadowing an ancestor's
+declaration is allowed. `SetNamespace` is a low-level call that returns nothing, performs no
+check, and adds no declaration. `Element.SetLocalName(local)` changes
+only the local name and rejects a non-NCName with `ErrInvalidOperation`. `Element.SetName(nsuri, local)` changes both
+using only declarations already in scope: the current URI keeps its prefix, another URI takes the nearest unshadowed
+declaration, and an empty URI is rejected when a default namespace would apply to the element.
+
 ## Namespace Storage (critical)
 
 Element has THREE namespace-related fields:
@@ -475,7 +483,7 @@ Skipped in `setTreeDoc()` — sentinel type rarely instantiated.
   if the prefix is in use by `n.ns` or a NON-empty-prefix attribute's `ns` at a URI DIFFERENT from the
   requested URI, that is a genuine conflict and the tree is unchanged (both `DeclareNamespace` and
   `AddNamespaceDecl` return the same `%w`-wrapped `ErrInvalidOperation`, matchable with `errors.Is`). This
-  covers both the fresh-append path (`SetActiveNamespace("p",X)` then `DeclareNamespace("p",Y)` with `Y≠X` —
+  covers both the fresh-append path (`SetNamespace` with `p`→X then `DeclareNamespace("p",Y)` with `Y≠X` —
   no nsDefs entry yet, but declaring `p→Y` while the reconciler synthesizes `p→X` would emit two `xmlns:p`)
   and the existing-entry path. An EMPTY-prefix attribute never uses the default namespace (an unprefixed
   attribute name is in no namespace) and the serializer skips its namespace (`reconcileOne` returns early for
@@ -489,10 +497,9 @@ Skipped in `setTreeDoc()` — sentinel type rarely instantiated.
   object (case 1 append and case 3 collapse) and that object is slab-backed by a different document than the
   node's owner, the source document is marked `slabEscaped` (Cross-Document Slab Safety below), mirroring a
   cross-document node move. A caller that rebinds an in-use prefix must clear the use itself (reassign `n.ns`
-  via `SetActiveNamespace`/`SetNamespace` and any prefixed attribute); `RemoveNamespaceByPrefix` alone drops
+  via `SetNamespace`, or `SetActiveNamespace` once no declaration or attribute holds the prefix, and any prefixed attribute); `RemoveNamespaceByPrefix` alone drops
   only the nsDefs entry, not the use, so a rebind still rejects while the use remains. These methods do NOT
-  reconcile a conflict introduced AFTER declaration by `SetActiveNamespace`/`SetNamespace` (which set the
-  active namespace independently); guaranteeing at most one `xmlns:prefix` per element ACROSS all mutators is
+  reconcile a conflict introduced AFTER declaration by `SetNamespace` (which performs no conflict check); guaranteeing at most one `xmlns:prefix` per element ACROSS all mutators is
   a serializer-level concern, outside these mutators' scope. The serializer enforces it: `writer.go`
   `dropConflictingActiveNS` drops any `nsDefs` declaration for the ACTIVE namespace's prefix at a different
   URI (the general form of the default-namespace `xmlns=""` precedent — the active binding qualifies the

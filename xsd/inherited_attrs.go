@@ -82,7 +82,11 @@ func (vc *validationContext) ctaContextNode(elem *helium.Element) (*helium.Eleme
 	// Link the element's own namespace so a self:: / name test in @test sees the
 	// element in its real namespace (DeclareNamespace alone does not set it active).
 	if elem.URI() != "" {
-		_ = synth.SetActiveNamespace(elem.Prefix(), elem.URI())
+		// SetNamespace, because an ancestor declaration copied above may bind
+		// this prefix to a URI the element's own name shadows.
+		if ns, err := doc.CreateNamespace(elem.Prefix(), elem.URI()); err == nil {
+			synth.SetNamespace(ns)
+		}
 	}
 	seen := make(map[QName]struct{})
 	for _, a := range elem.Attributes() {
